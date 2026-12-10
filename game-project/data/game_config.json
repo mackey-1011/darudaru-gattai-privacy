@@ -1,0 +1,7 @@
+{
+  "title": "ECHOES OF THE LOST",
+  "version": "0.0.1",
+  "viewport": { "width": 360, "height": 640 },
+  "run": { "target_minutes_min": 5, "target_minutes_max": 8 },
+  "palette_max_colors": 32
+}
