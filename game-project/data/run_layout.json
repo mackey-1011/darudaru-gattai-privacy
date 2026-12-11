@@ -1,0 +1,15 @@
+{
+  "room": {
+    "width": 360, "height": 560, "margin": 24, "jitter": 8, "grid_step": 60,
+    "player_start": { "x": 180, "y": 480 },
+    "min_player_distance": 140, "min_enemy_distance": 36, "max_enemies": 8,
+    "boss_position": { "x": 180, "y": 140 }
+  },
+  "floors": [
+    { "allowed": ["lost_drop", "lost_shade"],               "room_budgets": [4, 6] },
+    { "allowed": ["lost_drop", "lost_shade", "lost_guard"], "room_budgets": [6, 8] },
+    { "allowed": ["lost_drop", "lost_shade", "lost_guard"], "room_budgets": [8, 10] },
+    { "allowed": ["lost_drop", "lost_shade", "lost_guard"], "room_budgets": [10, 12] }
+  ],
+  "boss": "boss_tide"
+}

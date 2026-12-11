@@ -1,6 +1,6 @@
 {
-  "lost_drop":  { "name": "ロスト・ドロップ", "hp": 20,  "attack_min": 5,  "attack_max": 5,  "defense": 0, "behavior": "chase" },
-  "lost_shade": { "name": "ロスト・シェード", "hp": 30,  "attack_min": 8,  "attack_max": 8,  "defense": 0, "behavior": "keep_distance_shoot", "attack_interval": 2.5, "telegraph": 0.5 },
-  "lost_guard": { "name": "ロスト・ガード",   "hp": 60,  "attack_min": 12, "attack_max": 12, "defense": 0, "behavior": "charge", "attack_interval": 3.0, "telegraph": 0.6 },
-  "boss_tide":  { "name": "潮のロスト",       "hp": 400, "attack_min": 10, "attack_max": 15, "defense": 0, "behavior": "boss", "telegraph": 0.8 }
+  "lost_drop":  { "name": "ロスト・ドロップ", "hp": 20,  "attack_min": 5,  "attack_max": 5,  "defense": 0, "cost": 1, "behavior": "chase" },
+  "lost_shade": { "name": "ロスト・シェード", "hp": 30,  "attack_min": 8,  "attack_max": 8,  "defense": 0, "cost": 2, "behavior": "keep_distance_shoot", "attack_interval": 2.5, "telegraph": 0.5 },
+  "lost_guard": { "name": "ロスト・ガード",   "hp": 60,  "attack_min": 12, "attack_max": 12, "defense": 0, "cost": 3, "behavior": "charge", "attack_interval": 3.0, "telegraph": 0.6 },
+  "boss_tide":  { "name": "潮のロスト",       "hp": 400, "attack_min": 10, "attack_max": 15, "defense": 0, "cost": 0, "behavior": "boss", "telegraph": 0.8 }
 }

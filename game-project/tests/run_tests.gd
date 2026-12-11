@@ -12,6 +12,7 @@ const Pool := preload("res://scripts/fragments/fragment_pool.gd")
 const SD := preload("res://scripts/save/save_data.gd")
 const SM := preload("res://scripts/save/save_manager.gd")
 const Upg := preload("res://scripts/progression/upgrades.gd")
+const Planner := preload("res://scripts/dungeon/run_planner.gd")
 
 var _pass: int = 0
 var _fail: int = 0
@@ -54,6 +55,9 @@ func _init() -> void:
 	test_upgrade_data_and_cost()
 	test_upgrade_buy()
 	test_upgrade_apply()
+	test_run_layout_data()
+	test_run_generation()
+	test_run_property()
 	var expected: int = 0
 	for m in get_method_list():
 		if str(m["name"]).begins_with("test_"):
@@ -677,4 +681,149 @@ func test_upgrade_apply() -> void:
 	var final: Dictionary = Stats.build(up["player"], ["sharp"], _frags())
 	_check("強化＋欠片が合算（攻撃10+1+3=14、HP110）", final["attack"] == 14 and final["max_hp"] == 110)
 	_check("保存枠が保存の上限に反映される", SD.sanitize({"echoes": [_echo(10), _echo(10), _echo(10), _echo(10), _echo(10)]}, Upg.apply(p, {"echo_slots": 2}, db)["echo_slots"])["echoes"].size() == 5)
+	_ended += 1
+
+
+func _layout() -> Dictionary:
+	return Loader.load_json("res://data/run_layout.json")
+
+
+func _enemies() -> Dictionary:
+	return Loader.load_json("res://data/enemies.json")
+
+
+func _gen(seed_value: int, floors: int = 2) -> Array[Dictionary]:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value
+	return Planner.generate(rng, _layout(), _enemies(), floors)
+
+
+func test_run_layout_data() -> void:
+	print("[ラン構成：データ検証]")
+	var lay: Dictionary = _layout()
+	var en: Dictionary = _enemies()
+	_check("run_layout.json 検証OK", Planner.validate(lay, en).is_empty())
+	_check("敵データ検証もOK（cost追加後）", Loader.validate_enemies(en).is_empty())
+	_check("敵コスト 1/2/3、ボスは0", en["lost_drop"]["cost"] == 1 and en["lost_shade"]["cost"] == 2 and en["lost_guard"]["cost"] == 3 and en["boss_tide"]["cost"] == 0)
+	_check("フロア4つ・予算が右肩上がり", lay["floors"].size() == 4 and lay["floors"][0]["room_budgets"][0] < lay["floors"][3]["room_budgets"][1])
+	var bad_enemy: Dictionary = lay.duplicate(true)
+	bad_enemy["floors"][0]["allowed"] = ["ghost"]
+	_check("未知の敵を検出", not Planner.validate(bad_enemy, en).is_empty())
+	var bad_budget: Dictionary = lay.duplicate(true)
+	bad_budget["floors"][0]["room_budgets"] = [0]
+	_check("敵を置けない予算を検出", not Planner.validate(bad_budget, en).is_empty())
+	var bad_boss: Dictionary = lay.duplicate(true)
+	bad_boss["boss"] = "nobody"
+	_check("未知のボスを検出", not Planner.validate(bad_boss, en).is_empty())
+	var overlap: Dictionary = lay.duplicate(true)
+	overlap["room"]["grid_step"] = 40
+	_check("敵が重なる設定を検出", not Planner.validate(overlap, en).is_empty())
+	var tiny: Dictionary = lay.duplicate(true)
+	tiny["room"]["width"] = 100
+	tiny["room"]["height"] = 100
+	_check("部屋が狭すぎる設定を検出", not Planner.validate(tiny, en).is_empty())
+	_check("roomが無いデータを検出", not Planner.validate({}, en).is_empty())
+	var free_enemy: Dictionary = en.duplicate(true)
+	free_enemy["lost_drop"]["cost"] = 0
+	_check("cost0の敵を検出", not Planner.validate(lay, free_enemy).is_empty())
+	_ended += 1
+
+
+func test_run_generation() -> void:
+	print("[ラン構成：生成]")
+	var a: Array[Dictionary] = _gen(42)
+	_check("試作品（2フロア）は4部屋", a.size() == 4)
+	_check("最後の部屋はボス", a[3]["type"] == "boss" and a[3]["enemies"].size() == 1 and a[3]["enemies"][0]["id"] == "boss_tide")
+	_check("ボス以外は戦闘部屋", a[0]["type"] == "combat" and a[1]["type"] == "combat" and a[2]["type"] == "combat")
+	_check("フロア番号が順に並ぶ", a[0]["floor"] == 0 and a[1]["floor"] == 0 and a[2]["floor"] == 1 and a[3]["floor"] == 1)
+	_check("フル構成（4フロア）は8部屋・最後がボス", _gen(42, 4).size() == 8 and _gen(42, 4)[7]["type"] == "boss")
+	_check("1フロアなら2部屋・ボス1", _gen(42, 1).size() == 2 and _gen(42, 1)[1]["type"] == "boss")
+	_check("フロア数が範囲外でも安全（0→1、99→4）", _gen(1, 0).size() == 2 and _gen(1, 99).size() == 8)
+	_check("同じシードなら完全に同じ", _gen(777) == _gen(777))
+	var differs: bool = false
+	for s in range(1, 30):
+		if _gen(s) != _gen(s + 1000):
+			differs = true
+	_check("シードが違えば結果が変わる", differs)
+	var drop_only: bool = true
+	for s in 200:
+		for e in _gen(s)[0]["enemies"]:
+			if e["id"] == "lost_guard":
+				drop_only = false
+	_check("1フロア目にはロスト・ガードが出ない", drop_only)
+	var guard_seen: bool = false
+	for s in 200:
+		for e in _gen(s)[2]["enemies"]:
+			if e["id"] == "lost_guard":
+				guard_seen = true
+	_check("2フロア目ではロスト・ガードが出る", guard_seen)
+	var layout: Dictionary = _layout()
+	var no_leak: bool = true
+	var before: String = JSON.stringify(layout)
+	var rng := RandomNumberGenerator.new()
+	Planner.generate(rng, layout, _enemies(), 4)
+	_check("入力データを書き換えない", JSON.stringify(layout) == before)
+	# グローバル乱数に依存しない（同じseedの間にグローバル乱数を動かしても同じ）
+	var x1: Array[Dictionary] = _gen(5)
+	randomize()
+	var _burn: float = randf()
+	_check("グローバル乱数の影響を受けない", _gen(5) == x1)
+	_check("JSONに保存できる形", JSON.parse_string(JSON.stringify(_gen(3))) != null)
+	_ended += 1
+
+
+func test_run_property() -> void:
+	print("[ラン構成：全シード検査（2000通り）]")
+	var lay: Dictionary = _layout()
+	var en: Dictionary = _enemies()
+	var room: Dictionary = lay["room"]
+	var start := Vector2(room["player_start"]["x"], room["player_start"]["y"])
+	var bad_budget: int = 0
+	var bad_empty: int = 0
+	var bad_count: int = 0
+	var bad_bounds: int = 0
+	var bad_player: int = 0
+	var bad_overlap: int = 0
+	var bad_unused: int = 0
+	var total_rooms: int = 0
+	for s in 2000:
+		var floors: int = 1 + (s % 4)
+		var rng := RandomNumberGenerator.new()
+		rng.seed = s
+		var run: Array[Dictionary] = Planner.generate(rng, lay, en, floors)
+		for r in run:
+			total_rooms += 1
+			if r["type"] != "combat":
+				continue
+			var cost: int = 0
+			var min_allowed: int = 1000
+			for id in lay["floors"][r["floor"]]["allowed"]:
+				min_allowed = mini(min_allowed, int(en[id]["cost"]))
+			for e in r["enemies"]:
+				cost += int(en[e["id"]]["cost"])
+			if cost > r["budget"]:
+				bad_budget += 1
+			if r["enemies"].is_empty():
+				bad_empty += 1
+			if r["enemies"].size() > int(room["max_enemies"]):
+				bad_count += 1
+			if r["budget"] - cost >= min_allowed and r["enemies"].size() < int(room["max_enemies"]):
+				bad_unused += 1  # まだ置けるのに予算を余らせた
+			for i in r["enemies"].size():
+				var p := Vector2(r["enemies"][i]["x"], r["enemies"][i]["y"])
+				if p.x < room["margin"] or p.x > room["width"] - room["margin"] or p.y < room["margin"] or p.y > room["height"] - room["margin"]:
+					bad_bounds += 1
+				if p.distance_to(start) < room["min_player_distance"]:
+					bad_player += 1
+				for j in range(i + 1, r["enemies"].size()):
+					if p.distance_to(Vector2(r["enemies"][j]["x"], r["enemies"][j]["y"])) < room["min_enemy_distance"]:
+						bad_overlap += 1
+	_check("検査した部屋数が十分（5000以上）", total_rooms >= 5000)
+	_check("敵コスト合計が予算を超えない", bad_budget == 0)
+	_check("敵が0体の戦闘部屋がない", bad_empty == 0)
+	_check("敵数が上限(8)以内", bad_count == 0)
+	_check("置ける限り予算を使う", bad_unused == 0)
+	_check("全ての敵が部屋の内側", bad_bounds == 0)
+	_check("開始位置から140px以上離れている", bad_player == 0)
+	_check("敵同士が36px以上離れている", bad_overlap == 0)
 	_ended += 1
