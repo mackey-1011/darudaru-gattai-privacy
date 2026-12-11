@@ -1,0 +1,8 @@
+{
+  "hp":           { "name": "灯の強化",       "description": "最大HP +5",             "max_level": 10, "base_cost": 20,  "effects": [ { "stat": "hp",              "mode": "add", "per_level": 5 } ] },
+  "attack":       { "name": "刃の強化",       "description": "攻撃力 +1",             "max_level": 10, "base_cost": 25,  "effects": [ { "stat": "attack",          "mode": "add", "per_level": 1 } ] },
+  "speed":        { "name": "足の強化",       "description": "移動速度 +2%",          "max_level": 5,  "base_cost": 30,  "effects": [ { "stat": "move_speed",      "mode": "pct", "per_level": 0.02 } ] },
+  "fragment_eyes":{ "name": "記憶の目",       "description": "欠片の選択肢 +1（4択）", "max_level": 1,  "base_cost": 300, "effects": [ { "stat": "fragment_choices", "mode": "add", "per_level": 1 } ] },
+  "reroll":       { "name": "選び直し",       "description": "欠片の選び直し +1回/ラン", "max_level": 3, "base_cost": 100, "effects": [ { "stat": "rerolls",          "mode": "add", "per_level": 1 } ] },
+  "echo_slots":   { "name": "エコー保存枠",   "description": "エコー保存数 +1",        "max_level": 2,  "base_cost": 200, "effects": [ { "stat": "echo_slots",      "mode": "add", "per_level": 1 } ] }
+}

@@ -11,9 +11,11 @@ const Stats := preload("res://scripts/fragments/stat_builder.gd")
 const Pool := preload("res://scripts/fragments/fragment_pool.gd")
 const SD := preload("res://scripts/save/save_data.gd")
 const SM := preload("res://scripts/save/save_manager.gd")
+const Upg := preload("res://scripts/progression/upgrades.gd")
 
 var _pass: int = 0
 var _fail: int = 0
+var _ended: int = 0  # 最後まで実行できたテスト関数の数（途中で落ちたら足りなくなる）
 
 
 func _check(name: String, cond: bool) -> void:
@@ -49,6 +51,16 @@ func _init() -> void:
 	test_save_roundtrip()
 	test_save_recovery()
 	test_save_failures()
+	test_upgrade_data_and_cost()
+	test_upgrade_buy()
+	test_upgrade_apply()
+	var expected: int = 0
+	for m in get_method_list():
+		if str(m["name"]).begins_with("test_"):
+			expected += 1
+	if _ended != expected:
+		_fail += 1
+		print("  FAIL テスト関数 %d 個のうち %d 個しか最後まで実行されていません（スクリプトエラーの可能性）" % [expected, _ended])
 	print("結果: 合格 %d / 失敗 %d" % [_pass, _fail])
 	quit(1 if _fail > 0 else 0)
 
@@ -67,6 +79,7 @@ func test_recorder_basic() -> void:
 	var d: Dictionary = r.export()
 	_check("先頭の時刻が0", is_equal_approx(d["samples"][0]["t"], 0.0))
 	_check("サンプルレートは10", d["sample_rate"] == 10)
+	_ended += 1
 
 
 func test_recorder_window_limit() -> void:
@@ -77,6 +90,7 @@ func test_recorder_window_limit() -> void:
 	# 最後のサンプルは最後のフレーム(399)の位置
 	_check("最新の位置が残っている", is_equal_approx(d["samples"][-1]["x"], 3990.0))
 	_check("古い位置は捨てられた", d["samples"][0]["x"] > 0.0)
+	_ended += 1
 
 
 func test_recorder_attack_not_lost() -> void:
@@ -88,6 +102,7 @@ func test_recorder_attack_not_lost() -> void:
 	var d: Dictionary = r.export()
 	_check("サンプル1つ", d["samples"].size() == 1)
 	_check("短い攻撃も記録される", d["samples"][0]["attack"] == true)
+	_ended += 1
 
 
 func test_recorder_long_frame() -> void:
@@ -95,6 +110,7 @@ func test_recorder_long_frame() -> void:
 	var r = Recorder.new()
 	r.tick(0.35, Vector2(1, 1), false)  # ラグ想定
 	_check("0.35秒で3サンプル", r.sample_count() == 3)
+	_ended += 1
 
 
 func test_player_replay() -> void:
@@ -116,6 +132,7 @@ func test_player_replay() -> void:
 	_check("再生終了", p.is_finished())
 	p.advance(5.0)
 	_check("終了後も範囲外にならない", p.position().is_equal_approx(Vector2(200, 0)))
+	_ended += 1
 
 
 func test_player_roundtrip_json() -> void:
@@ -126,6 +143,7 @@ func test_player_roundtrip_json() -> void:
 	var p = Player.new()
 	_check("JSONから復元できる", p.load_data(parsed))
 	_check("再生時間が一致", is_equal_approx(p.duration(), 2.9))
+	_ended += 1
 
 
 func test_player_invalid_data() -> void:
@@ -138,6 +156,7 @@ func test_player_invalid_data() -> void:
 	_check("型の違うサンプル拒否", not p.load_data({"version": 1, "sample_rate": 10, "samples": [{"x": "a", "y": 0, "attack": false}]}))
 	_check("レート0拒否", not p.load_data({"version": 1, "sample_rate": 0, "samples": [{"x": 0, "y": 0, "attack": false}]}))
 	_check("失敗後も安全に動く", p.is_finished() and p.position() == Vector2.ZERO and not p.is_attacking())
+	_ended += 1
 
 
 func test_damage() -> void:
@@ -148,6 +167,7 @@ func test_damage() -> void:
 	_check("クリティカルx1.5=15", CombatCalc.calc_damage(10, 0, true) == 15)
 	_check("クリティカルも最低1", CombatCalc.calc_damage(1, 99, true) >= 1)
 	_check("攻撃0でも最低1", CombatCalc.calc_damage(0, 0) == 1)
+	_ended += 1
 
 
 func test_crit_and_rolls() -> void:
@@ -168,6 +188,7 @@ func test_crit_and_rolls() -> void:
 			ok = false
 	_check("敵攻撃は10〜15の範囲", ok)
 	_check("min=maxなら固定", CombatCalc.roll_enemy_attack(rng, 8, 8) == 8)
+	_ended += 1
 
 
 func test_floor_scaling() -> void:
@@ -179,6 +200,7 @@ func test_floor_scaling() -> void:
 	_check("範囲外は最終階の倍率", CombatCalc.scale_for_floor(20, 99, m) == 35)
 	_check("負の階も先頭に丸める", CombatCalc.scale_for_floor(20, -3, m) == 20)
 	_check("倍率表が空なら等倍", CombatCalc.scale_for_floor(20, 2, []) == 20)
+	_ended += 1
 
 
 func test_health() -> void:
@@ -213,6 +235,7 @@ func test_health() -> void:
 	_check("負のダメージは無視", r.take_damage(-5) == 0 and r.hp == 100)
 	r.increase_max_hp(20)
 	_check("最大HP増加で現在HPも増える", r.max_hp == 120 and r.hp == 120)
+	_ended += 1
 
 
 func test_data_files() -> void:
@@ -229,6 +252,7 @@ func test_data_files() -> void:
 	var diff: Dictionary = Loader.load_json("res://data/difficulty.json")
 	_check("フロア倍率は4階分", diff.get("floor_multipliers", []).size() == 4)
 	_check("存在しないファイルは空を返す", Loader.load_json("res://data/none.json").is_empty())
+	_ended += 1
 
 
 func test_data_validation() -> void:
@@ -238,6 +262,7 @@ func test_data_validation() -> void:
 	_check("敵の空データを検出", not Loader.validate_enemies({}).is_empty())
 	_check("min>maxを検出", not Loader.validate_enemies({"x": {"name": "x", "hp": 5, "attack_min": 9, "attack_max": 3, "defense": 0}}).is_empty())
 	_check("敵の形式不正を検出", not Loader.validate_enemies({"x": 5}).is_empty())
+	_ended += 1
 
 
 func _player() -> Dictionary:
@@ -263,6 +288,7 @@ func test_fragment_data() -> void:
 	_check("未知ステータスを検出", not Pool.validate({"x": {"name": "x", "rarity": "N", "description": "", "effects": [{"stat": "foo", "op": "add", "value": 1}]}}).is_empty())
 	_check("未知の演算を検出", not Pool.validate({"x": {"name": "x", "rarity": "N", "description": "", "effects": [{"stat": "attack", "op": "pow", "value": 1}]}}).is_empty())
 	_check("効果が空を検出", not Pool.validate({"x": {"name": "x", "rarity": "N", "description": "", "effects": []}}).is_empty())
+	_ended += 1
 
 
 func test_stat_builder() -> void:
@@ -295,6 +321,7 @@ func test_stat_builder() -> void:
 	_check("未知のIDは無視して他は反映", unk["attack"] == 13)
 	var custom := {"a": {"effects": [{"stat": "attack", "op": "add", "value": 10}]}, "m": {"effects": [{"stat": "attack", "op": "mul", "value": 2.0}]}}
 	_check("(基本+加算)×乗算 = (10+10)×2 = 40", Stats.build(p, ["m", "a"], custom)["attack"] == 40)
+	_ended += 1
 
 
 func test_stat_clamps() -> void:
@@ -311,6 +338,7 @@ func test_stat_clamps() -> void:
 	_check("攻撃間隔は0.15秒より短くならない", is_equal_approx(Stats.build(p, many_swift, db)["attack_interval"], 0.15))
 	_check("閃光CTは1秒より短くならない", is_equal_approx(Stats.build(p, many_flash, db)["flash_cooldown"], 1.0))
 	_check("追加弾確率は100%まで", is_equal_approx(Stats.build(p, many_chain, db)["extra_shot_chance"], 1.0))
+	_ended += 1
 
 
 func test_fragment_draw() -> void:
@@ -335,6 +363,7 @@ func test_fragment_draw() -> void:
 	seeded_b.seed = 7
 	_check("同じシードなら同じ結果", Pool.draw(seeded_a, db, [], 3) == Pool.draw(seeded_b, db, [], 3))
 	_check("4択（記憶の目）も重複なし", Pool.draw(rng, db, [], 4).size() == 4)
+	_ended += 1
 
 
 func test_fragment_draw_edge() -> void:
@@ -361,6 +390,7 @@ func test_fragment_draw_edge() -> void:
 	var only_n := {"a": db["sharp"], "b": db["swift"], "c": db["sturdy"]}
 	_check("Nだけでも抽選できる（レア度の候補なしを飛ばす）", Pool.draw(rng, only_n, [], 3).size() == 3)
 	_check("count=0なら空", Pool.draw(rng, db, [], 0).is_empty())
+	_ended += 1
 
 
 const SAVE_DIR := "user://test_save"
@@ -426,6 +456,7 @@ func test_save_sanitize() -> void:
 	_check("型違いの設定は既定値", st["vibration"] == true)
 	_check("正しい設定は保持", st["screen_shake"] == false)
 	_check("設定が欠けても既定値", SD.sanitize({"settings": 5})["settings"] == SD.default_settings())
+	_ended += 1
 
 
 func test_save_sanitize_limits() -> void:
@@ -454,6 +485,7 @@ func test_save_sanitize_limits() -> void:
 	_check("図鑑：文字列でない原因は空、型違いのroomは0、辞書以外は除去", gbad.size() == 2 and gbad[0]["cause"] == "" and gbad[0]["room"] == 0 and gbad[1]["room"] == 3)
 	var longc: String = "あ".repeat(500)
 	_check("長すぎる文字列は切り詰める", SD.sanitize({"gallery": [{"cause": longc}]})["gallery"][0]["cause"].length() == SD.MAX_STRING_LEN)
+	_ended += 1
 
 
 func test_save_roundtrip() -> void:
@@ -476,6 +508,7 @@ func test_save_roundtrip() -> void:
 	SM.save_game(SAVE_PATH, dirty)
 	_check("不正な値は保存前に修復される", SM.load_game(SAVE_PATH)["data"]["light_dust"] == 0)
 	SM.delete_all(SAVE_PATH)
+	_ended += 1
 
 
 func test_save_recovery() -> void:
@@ -524,6 +557,7 @@ func test_save_recovery() -> void:
 	_check("新しい版のデータは too_new（上書き注意）", newer["status"] == "too_new" and newer["data"] == SD.default_data())
 	_check("読み込みだけでは元ファイルを変更しない", JSON.parse_string(FileAccess.get_file_as_string(SAVE_PATH))["version"] == 99)
 	SM.delete_all(SAVE_PATH)
+	_ended += 1
 
 
 func test_save_failures() -> void:
@@ -540,3 +574,107 @@ func test_save_failures() -> void:
 	SM.delete_all(SAVE_PATH)
 	DirAccess.remove_absolute(SAVE_DIR)
 	_check("後片付け完了", not DirAccess.dir_exists_absolute(SAVE_DIR))
+	_ended += 1
+
+
+func _upgrades() -> Dictionary:
+	return Loader.load_json("res://data/upgrades.json")
+
+
+func test_upgrade_data_and_cost() -> void:
+	print("[永続強化：データとコスト]")
+	var db: Dictionary = _upgrades()
+	_check("upgrades.json 検証OK", Upg.validate(db).is_empty())
+	_check("6種ある", db.size() == 6)
+	_check("灯の強化 0→1 は20", Upg.next_cost(db, "hp", 0) == 20)
+	_check("灯の強化 1→2 は40", Upg.next_cost(db, "hp", 1) == 40)
+	_check("灯の強化 9→10 は200", Upg.next_cost(db, "hp", 9) == 200)
+	_check("灯の強化 最大到達後は購入不可(-1)", Upg.next_cost(db, "hp", 10) == -1)
+	var total: int = 0
+	for lv in 10:
+		total += Upg.next_cost(db, "hp", lv)
+	_check("灯の強化を最大まで買う総額は1100", total == 1100)
+	_check("記憶の目は300", Upg.next_cost(db, "fragment_eyes", 0) == 300 and Upg.next_cost(db, "fragment_eyes", 1) == -1)
+	_check("選び直し 100/200/300", Upg.next_cost(db, "reroll", 0) == 100 and Upg.next_cost(db, "reroll", 2) == 300)
+	_check("未知の強化は-1", Upg.next_cost(db, "zzz", 0) == -1)
+	_check("負の段階は-1", Upg.next_cost(db, "hp", -1) == -1)
+	_check("空データを検出", not Upg.validate({}).is_empty())
+	_check("max_level 0 を検出", not Upg.validate({"x": {"name": "x", "max_level": 0, "base_cost": 5, "effects": [{"stat": "hp", "mode": "add", "per_level": 1}]}}).is_empty())
+	_check("未知ステータスを検出", not Upg.validate({"x": {"name": "x", "max_level": 1, "base_cost": 5, "effects": [{"stat": "foo", "mode": "add", "per_level": 1}]}}).is_empty())
+	_check("未知modeを検出", not Upg.validate({"x": {"name": "x", "max_level": 1, "base_cost": 5, "effects": [{"stat": "hp", "mode": "pow", "per_level": 1}]}}).is_empty())
+	_check("コスト0を検出", not Upg.validate({"x": {"name": "x", "max_level": 1, "base_cost": 0, "effects": [{"stat": "hp", "mode": "add", "per_level": 1}]}}).is_empty())
+	_ended += 1
+
+
+func test_upgrade_buy() -> void:
+	print("[永続強化：購入]")
+	var db: Dictionary = _upgrades()
+	var save: Dictionary = SD.default_data()
+	save["light_dust"] = 100
+	var r: Dictionary = Upg.buy(db, save, "hp")
+	_check("購入成功", r["ok"] and r["cost"] == 20)
+	_check("光塵が減る 100→80", r["data"]["light_dust"] == 80)
+	_check("段階が上がる", r["data"]["upgrades"]["hp"] == 1)
+	_check("元のデータは書き換えない", save["light_dust"] == 100 and save["upgrades"].is_empty())
+	var r2: Dictionary = Upg.buy(db, r["data"], "hp")
+	_check("2段階目は40", r2["ok"] and r2["cost"] == 40 and r2["data"]["light_dust"] == 40)
+	var poor: Dictionary = Upg.buy(db, SD.default_data(), "attack")
+	_check("光塵不足は失敗・理由つき", not poor["ok"] and poor["reason"] == "not_enough_dust" and poor["cost"] == 25)
+	_check("失敗時はデータ不変", poor["data"] == SD.default_data())
+	var exact: Dictionary = SD.default_data()
+	exact["light_dust"] = 25
+	var e: Dictionary = Upg.buy(db, exact, "attack")
+	_check("ちょうどの光塵で買える（残り0）", e["ok"] and e["data"]["light_dust"] == 0)
+	_check("未知の強化は unknown", Upg.buy(db, save, "zzz")["reason"] == "unknown")
+	var rich: Dictionary = SD.default_data()
+	rich["light_dust"] = 5000
+	var cur: Dictionary = rich
+	var bought: int = 0
+	for i in 20:
+		var br: Dictionary = Upg.buy(db, cur, "fragment_eyes")
+		if br["ok"]:
+			bought += 1
+			cur = br["data"]
+	_check("最大段階1の強化は1回しか買えない", bought == 1 and cur["light_dust"] == 4700)
+	_check("最大後の理由は max_level", Upg.buy(db, cur, "fragment_eyes")["reason"] == "max_level")
+	var cur2: Dictionary = rich
+	var spent: int = 0
+	for i in 15:
+		var br2: Dictionary = Upg.buy(db, cur2, "hp")
+		if br2["ok"]:
+			spent += br2["cost"]
+			cur2 = br2["data"]
+	_check("灯の強化は10段階で止まり、総額1100", cur2["upgrades"]["hp"] == 10 and spent == 1100 and cur2["light_dust"] == 5000 - 1100)
+	var bad: Dictionary = {"light_dust": 100, "upgrades": "壊れた"}
+	var rb: Dictionary = Upg.buy(db, bad, "hp")
+	_check("壊れた強化欄でも落ちず購入できる", rb["ok"] and rb["data"]["upgrades"]["hp"] == 1)
+	SM.delete_all("user://upg_test.json")
+	_fresh_dir()
+	SM.save_game(SAVE_PATH, r2["data"])
+	var back: Dictionary = SM.load_game(SAVE_PATH)["data"]
+	_check("購入結果が保存→読込で保たれる", back["upgrades"]["hp"] == 2 and back["light_dust"] == 40)
+	SM.delete_all(SAVE_PATH)
+	DirAccess.remove_absolute(SAVE_DIR)
+	_ended += 1
+
+
+func test_upgrade_apply() -> void:
+	print("[永続強化：ステータス反映]")
+	var db: Dictionary = _upgrades()
+	var p: Dictionary = _player()
+	var none: Dictionary = Upg.apply(p, {}, db)
+	_check("強化なし：基本どおり・3択・再抽選0・エコー3", none["player"]["hp"] == 100 and none["fragment_choices"] == 3 and none["rerolls"] == 0 and none["echo_slots"] == 3)
+	_check("灯の強化3段階：HP115", Upg.apply(p, {"hp": 3}, db)["player"]["hp"] == 115)
+	_check("刃の強化2段階：攻撃12", Upg.apply(p, {"attack": 2}, db)["player"]["attack"] == 12)
+	_check("足の強化5段階：速度121", is_equal_approx(Upg.apply(p, {"speed": 5}, db)["player"]["move_speed"], 121.0))
+	_check("記憶の目：4択", Upg.apply(p, {"fragment_eyes": 1}, db)["fragment_choices"] == 4)
+	_check("選び直し3段階：3回", Upg.apply(p, {"reroll": 3}, db)["rerolls"] == 3)
+	_check("エコー保存枠2段階：5体", Upg.apply(p, {"echo_slots": 2}, db)["echo_slots"] == 5)
+	_check("上限超えのセーブ値は上限に丸める（hp 50→10段階=150）", Upg.apply(p, {"hp": 50}, db)["player"]["hp"] == 150)
+	_check("未知の強化・不正な値は無視", Upg.apply(p, {"zzz": 3, "hp": "x"}, db)["player"]["hp"] == 100)
+	_check("入力のplayer辞書は書き換えない", p["hp"] == 100 and p["attack"] == 10)
+	var up: Dictionary = Upg.apply(p, {"hp": 2, "attack": 1}, db)
+	var final: Dictionary = Stats.build(up["player"], ["sharp"], _frags())
+	_check("強化＋欠片が合算（攻撃10+1+3=14、HP110）", final["attack"] == 14 and final["max_hp"] == 110)
+	_check("保存枠が保存の上限に反映される", SD.sanitize({"echoes": [_echo(10), _echo(10), _echo(10), _echo(10), _echo(10)]}, Upg.apply(p, {"echo_slots": 2}, db)["echo_slots"])["echoes"].size() == 5)
+	_ended += 1
