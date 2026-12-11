@@ -7,6 +7,8 @@ const Player := preload("res://scripts/echo/echo_player.gd")
 const CombatCalc := preload("res://scripts/combat/combat.gd")
 const HealthC := preload("res://scripts/combat/health.gd")
 const Loader := preload("res://scripts/data_loader.gd")
+const Stats := preload("res://scripts/fragments/stat_builder.gd")
+const Pool := preload("res://scripts/fragments/fragment_pool.gd")
 
 var _pass: int = 0
 var _fail: int = 0
@@ -35,6 +37,11 @@ func _init() -> void:
 	test_health()
 	test_data_files()
 	test_data_validation()
+	test_fragment_data()
+	test_stat_builder()
+	test_stat_clamps()
+	test_fragment_draw()
+	test_fragment_draw_edge()
 	print("結果: 合格 %d / 失敗 %d" % [_pass, _fail])
 	quit(1 if _fail > 0 else 0)
 
@@ -224,3 +231,126 @@ func test_data_validation() -> void:
 	_check("敵の空データを検出", not Loader.validate_enemies({}).is_empty())
 	_check("min>maxを検出", not Loader.validate_enemies({"x": {"name": "x", "hp": 5, "attack_min": 9, "attack_max": 3, "defense": 0}}).is_empty())
 	_check("敵の形式不正を検出", not Loader.validate_enemies({"x": 5}).is_empty())
+
+
+func _player() -> Dictionary:
+	return Loader.load_json("res://data/player.json")
+
+
+func _frags() -> Dictionary:
+	return Loader.load_json("res://data/fragments.json")
+
+
+func test_fragment_data() -> void:
+	print("[欠片データ]")
+	var db: Dictionary = _frags()
+	_check("fragments.json 検証OK", Pool.validate(db).is_empty())
+	_check("12種ある", db.size() == 12)
+	var counts := {"N": 0, "R": 0, "SR": 0}
+	for id in db:
+		counts[db[id]["rarity"]] += 1
+	_check("N5 / R5 / SR2", counts["N"] == 5 and counts["R"] == 5 and counts["SR"] == 2)
+	_check("SRは全てunique", db["guard"]["unique"] and db["resonance"]["unique"])
+	_check("空データを検出", not Pool.validate({}).is_empty())
+	_check("不正レア度を検出", not Pool.validate({"x": {"name": "x", "rarity": "SSR", "description": "", "effects": [{"stat": "attack", "op": "add", "value": 1}]}}).is_empty())
+	_check("未知ステータスを検出", not Pool.validate({"x": {"name": "x", "rarity": "N", "description": "", "effects": [{"stat": "foo", "op": "add", "value": 1}]}}).is_empty())
+	_check("未知の演算を検出", not Pool.validate({"x": {"name": "x", "rarity": "N", "description": "", "effects": [{"stat": "attack", "op": "pow", "value": 1}]}}).is_empty())
+	_check("効果が空を検出", not Pool.validate({"x": {"name": "x", "rarity": "N", "description": "", "effects": []}}).is_empty())
+
+
+func test_stat_builder() -> void:
+	print("[欠片のステータス反映]")
+	var p: Dictionary = _player()
+	var db: Dictionary = _frags()
+	var base: Dictionary = Stats.build(p, [], db)
+	_check("欠片なし：HP100/攻撃10/間隔0.6", base["max_hp"] == 100 and base["attack"] == 10 and is_equal_approx(base["attack_interval"], 0.6))
+	_check("欠片なし：エコー1体・威力50%", base["echo_count"] == 1 and is_equal_approx(base["echo_damage_mult"], 0.5))
+	_check("鋭い記憶：攻撃13", Stats.build(p, ["sharp"], db)["attack"] == 13)
+	_check("鋭い記憶x2：攻撃16", Stats.build(p, ["sharp", "sharp"], db)["attack"] == 16)
+	_check("速い記憶：間隔0.54", is_equal_approx(Stats.build(p, ["swift"], db)["attack_interval"], 0.54))
+	_check("速い記憶x2：0.486", is_equal_approx(Stats.build(p, ["swift", "swift"], db)["attack_interval"], 0.486))
+	_check("堅い記憶：HP120", Stats.build(p, ["sturdy"], db)["max_hp"] == 120)
+	_check("軽い記憶：速度121", is_equal_approx(Stats.build(p, ["light"], db)["move_speed"], 121.0))
+	_check("遠い記憶：射程110", Stats.build(p, ["distant"], db)["attack_range"] == 110)
+	_check("癒しの記憶：クリア回復8", Stats.build(p, ["healing"], db)["heal_on_clear"] == 8)
+	_check("閃光の記憶：CT4.5", is_equal_approx(Stats.build(p, ["flash"], db)["flash_cooldown"], 4.5))
+	_check("影の記憶：ステップ後+30%", is_equal_approx(Stats.build(p, ["shadow"], db)["post_step_bonus"], 0.3))
+	_check("連鎖の記憶：追加弾10%", is_equal_approx(Stats.build(p, ["chain"], db)["extra_shot_chance"], 0.1))
+	_check("残響の記憶：エコー威力75%", is_equal_approx(Stats.build(p, ["resonant_dmg"], db)["echo_damage_mult"], 0.75))
+	_check("守りの記憶：盾1回", Stats.build(p, ["guard"], db)["shield_charges"] == 1)
+	_check("共鳴の記憶：エコー2体", Stats.build(p, ["resonance"], db)["echo_count"] == 2)
+	var combo: Dictionary = Stats.build(p, ["sharp", "swift", "sturdy"], db)
+	_check("複数同時：攻撃13・間隔0.54・HP120", combo["attack"] == 13 and is_equal_approx(combo["attack_interval"], 0.54) and combo["max_hp"] == 120)
+	var a: Dictionary = Stats.build(p, ["sharp", "swift"], db)
+	var b: Dictionary = Stats.build(p, ["swift", "sharp"], db)
+	_check("取得順に依存しない", a == b)
+	var unk: Dictionary = Stats.build(p, ["nonexistent", "sharp"], db)
+	_check("未知のIDは無視して他は反映", unk["attack"] == 13)
+	var custom := {"a": {"effects": [{"stat": "attack", "op": "add", "value": 10}]}, "m": {"effects": [{"stat": "attack", "op": "mul", "value": 2.0}]}}
+	_check("(基本+加算)×乗算 = (10+10)×2 = 40", Stats.build(p, ["m", "a"], custom)["attack"] == 40)
+
+
+func test_stat_clamps() -> void:
+	print("[ステータスの上下限]")
+	var p: Dictionary = _player()
+	var db: Dictionary = _frags()
+	var many_swift: Array = []
+	var many_flash: Array = []
+	var many_chain: Array = []
+	for i in 30:
+		many_swift.append("swift")
+		many_flash.append("flash")
+		many_chain.append("chain")
+	_check("攻撃間隔は0.15秒より短くならない", is_equal_approx(Stats.build(p, many_swift, db)["attack_interval"], 0.15))
+	_check("閃光CTは1秒より短くならない", is_equal_approx(Stats.build(p, many_flash, db)["flash_cooldown"], 1.0))
+	_check("追加弾確率は100%まで", is_equal_approx(Stats.build(p, many_chain, db)["extra_shot_chance"], 1.0))
+
+
+func test_fragment_draw() -> void:
+	print("[3択の抽選]")
+	var db: Dictionary = _frags()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 2024
+	var all_ok: bool = true
+	var first_counts := {"N": 0, "R": 0, "SR": 0}
+	for i in 10000:
+		var r: Array[String] = Pool.draw(rng, db, [], 3)
+		if r.size() != 3 or r[0] == r[1] or r[0] == r[2] or r[1] == r[2]:
+			all_ok = false
+		first_counts[db[r[0]]["rarity"]] += 1
+	_check("常に3つ・重複なし（1万回）", all_ok)
+	_check("1つ目の出現率 N 約70%（67〜73%）", first_counts["N"] >= 6700 and first_counts["N"] <= 7300)
+	_check("1つ目の出現率 R 約25%（22〜28%）", first_counts["R"] >= 2200 and first_counts["R"] <= 2800)
+	_check("1つ目の出現率 SR 約5%（3.5〜6.5%）", first_counts["SR"] >= 350 and first_counts["SR"] <= 650)
+	var seeded_a := RandomNumberGenerator.new()
+	var seeded_b := RandomNumberGenerator.new()
+	seeded_a.seed = 7
+	seeded_b.seed = 7
+	_check("同じシードなら同じ結果", Pool.draw(seeded_a, db, [], 3) == Pool.draw(seeded_b, db, [], 3))
+	_check("4択（記憶の目）も重複なし", Pool.draw(rng, db, [], 4).size() == 4)
+
+
+func test_fragment_draw_edge() -> void:
+	print("[抽選の境界]")
+	var db: Dictionary = _frags()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 99
+	var never_owned: bool = true
+	for i in 3000:
+		var r: Array[String] = Pool.draw(rng, db, ["guard", "resonance"], 3)
+		if r.has("guard") or r.has("resonance"):
+			never_owned = false
+	_check("取得済みのuniqueは出ない", never_owned)
+	var can_dupe: bool = false
+	for i in 500:
+		if Pool.draw(rng, db, ["sharp"], 3).has("sharp"):
+			can_dupe = true
+	_check("通常の欠片は取得済みでも再び出る", can_dupe)
+	var tiny := {"a": db["sharp"], "b": db["swift"]}
+	_check("候補が少なければある分だけ", Pool.draw(rng, tiny, [], 3).size() == 2)
+	_check("空データなら空", Pool.draw(rng, {}, [], 3).is_empty())
+	var only_unique := {"g": db["guard"]}
+	_check("全てが取得済みuniqueなら空", Pool.draw(rng, only_unique, ["g"], 3).is_empty())
+	var only_n := {"a": db["sharp"], "b": db["swift"], "c": db["sturdy"]}
+	_check("Nだけでも抽選できる（レア度の候補なしを飛ばす）", Pool.draw(rng, only_n, [], 3).size() == 3)
+	_check("count=0なら空", Pool.draw(rng, db, [], 0).is_empty())

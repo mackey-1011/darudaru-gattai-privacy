@@ -1,0 +1,14 @@
+{
+  "sharp":    { "name": "鋭い記憶",   "rarity": "N",  "unique": false, "description": "攻撃力 +3",                       "effects": [ { "stat": "attack",            "op": "add", "value": 3 } ] },
+  "swift":    { "name": "速い記憶",   "rarity": "N",  "unique": false, "description": "攻撃間隔 -10%",                   "effects": [ { "stat": "attack_interval",   "op": "mul", "value": 0.9 } ] },
+  "sturdy":   { "name": "堅い記憶",   "rarity": "N",  "unique": false, "description": "最大HP +20",                      "effects": [ { "stat": "max_hp",            "op": "add", "value": 20 } ] },
+  "light":    { "name": "軽い記憶",   "rarity": "N",  "unique": false, "description": "移動速度 +10%",                   "effects": [ { "stat": "move_speed",        "op": "mul", "value": 1.1 } ] },
+  "distant":  { "name": "遠い記憶",   "rarity": "N",  "unique": false, "description": "射程 +20",                        "effects": [ { "stat": "attack_range",      "op": "add", "value": 20 } ] },
+  "healing":  { "name": "癒しの記憶", "rarity": "R",  "unique": false, "description": "部屋クリア時にHP +8",             "effects": [ { "stat": "heal_on_clear",     "op": "add", "value": 8 } ] },
+  "flash":    { "name": "閃光の記憶", "rarity": "R",  "unique": false, "description": "閃光のクールタイム -25%",         "effects": [ { "stat": "flash_cooldown",    "op": "mul", "value": 0.75 } ] },
+  "shadow":   { "name": "影の記憶",   "rarity": "R",  "unique": false, "description": "ステップ後1秒間、攻撃力 +30%",     "effects": [ { "stat": "post_step_bonus",   "op": "add", "value": 0.3 } ] },
+  "chain":    { "name": "連鎖の記憶", "rarity": "R",  "unique": false, "description": "10%の確率で追加の弾を発射",       "effects": [ { "stat": "extra_shot_chance", "op": "add", "value": 0.1 } ] },
+  "resonant_dmg": { "name": "残響の記憶", "rarity": "R", "unique": false, "description": "エコーのダメージ +25%",         "effects": [ { "stat": "echo_damage_mult",  "op": "add", "value": 0.25 } ] },
+  "guard":    { "name": "守りの記憶", "rarity": "SR", "unique": true,  "description": "被弾を1回だけ無効化（1ラン1回）",  "effects": [ { "stat": "shield_charges",    "op": "add", "value": 1 } ] },
+  "resonance":{ "name": "共鳴の記憶", "rarity": "SR", "unique": true,  "description": "エコーが2体同時に出る",           "effects": [ { "stat": "echo_count",        "op": "add", "value": 1 } ] }
+}
