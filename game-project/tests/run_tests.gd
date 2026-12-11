@@ -9,6 +9,8 @@ const HealthC := preload("res://scripts/combat/health.gd")
 const Loader := preload("res://scripts/data_loader.gd")
 const Stats := preload("res://scripts/fragments/stat_builder.gd")
 const Pool := preload("res://scripts/fragments/fragment_pool.gd")
+const SD := preload("res://scripts/save/save_data.gd")
+const SM := preload("res://scripts/save/save_manager.gd")
 
 var _pass: int = 0
 var _fail: int = 0
@@ -42,6 +44,11 @@ func _init() -> void:
 	test_stat_clamps()
 	test_fragment_draw()
 	test_fragment_draw_edge()
+	test_save_sanitize()
+	test_save_sanitize_limits()
+	test_save_roundtrip()
+	test_save_recovery()
+	test_save_failures()
 	print("結果: 合格 %d / 失敗 %d" % [_pass, _fail])
 	quit(1 if _fail > 0 else 0)
 
@@ -354,3 +361,182 @@ func test_fragment_draw_edge() -> void:
 	var only_n := {"a": db["sharp"], "b": db["swift"], "c": db["sturdy"]}
 	_check("Nだけでも抽選できる（レア度の候補なしを飛ばす）", Pool.draw(rng, only_n, [], 3).size() == 3)
 	_check("count=0なら空", Pool.draw(rng, db, [], 0).is_empty())
+
+
+const SAVE_DIR := "user://test_save"
+const SAVE_PATH := "user://test_save/save.json"
+
+
+func _fresh_dir() -> void:
+	DirAccess.make_dir_recursive_absolute(SAVE_DIR)
+	SM.delete_all(SAVE_PATH)
+
+
+func _write_text(path: String, text: String) -> void:
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	f.store_string(text)
+	f.close()
+
+
+func _echo(n: int, x0: float = 0.0) -> Dictionary:
+	var r = Recorder.new()
+	for i in n:
+		r.tick(0.1, Vector2(x0 + i, 0), false)
+	return r.export()
+
+
+func _sample_save() -> Dictionary:
+	var d: Dictionary = SD.default_data()
+	d["light_dust"] = 250
+	d["upgrades"] = {"hp": 3, "attack": 2}
+	d["unlocked_fragments"] = ["sharp", "guard"]
+	d["echoes"] = [_echo(20)]
+	d["gallery"] = [{"room": 3, "floor": 1, "cause": "lost_guard"}]
+	d["settings"]["bgm_volume"] = 0.5
+	return d
+
+
+func test_save_sanitize() -> void:
+	print("[セーブ修復：形の異常]")
+	_check("初期データはそのまま有効（冪等）", SD.sanitize(SD.default_data()) == SD.default_data())
+	_check("辞書でない入力は初期データ", SD.sanitize("abc") == SD.default_data() and SD.sanitize(null) == SD.default_data() and SD.sanitize(5) == SD.default_data())
+	_check("空辞書は初期データ", SD.sanitize({}) == SD.default_data())
+	var s: Dictionary = SD.sanitize({"light_dust": -50})
+	_check("負の光塵は0", s["light_dust"] == 0)
+	_check("小数の光塵は整数に（JSON由来）", SD.sanitize({"light_dust": 12.0})["light_dust"] == 12 and typeof(SD.sanitize({"light_dust": 12.0})["light_dust"]) == TYPE_INT)
+	_check("文字列の光塵は0", SD.sanitize({"light_dust": "999"})["light_dust"] == 0)
+	_check("NaN・無限大は0", SD.sanitize({"light_dust": NAN})["light_dust"] == 0 and SD.sanitize({"light_dust": INF})["light_dust"] == 0)
+	_check("光塵の上限", SD.sanitize({"light_dust": 9e15})["light_dust"] == SD.MAX_LIGHT_DUST)
+	var u: Dictionary = SD.sanitize({"upgrades": {"hp": 3, "bad": "x", "zero": 0, "neg": -2, "big": 5000, 7: 1}})["upgrades"]
+	_check("強化：正常値は残る", u.get("hp") == 3)
+	_check("強化：不正値・0・負は除去", not u.has("bad") and not u.has("zero") and not u.has("neg"))
+	_check("強化：上限99", u.get("big") == SD.MAX_UPGRADE_LEVEL)
+	_check("強化：文字列でないキーは除去", not u.has(7))
+	var fr: Array = SD.sanitize({"unlocked_fragments": ["a", "a", 5, "", "b", null]})["unlocked_fragments"]
+	_check("欠片：重複・非文字列・空を除去", fr == ["a", "b"])
+	_check("欠片が配列でなければ空", SD.sanitize({"unlocked_fragments": "x"})["unlocked_fragments"] == [])
+	var unknown: Dictionary = SD.sanitize({"hack": 1, "light_dust": 5})
+	_check("未知のキーは捨てる", not unknown.has("hack") and unknown["light_dust"] == 5)
+	var src: Dictionary = {"light_dust": -1}
+	SD.sanitize(src)
+	_check("入力は書き換えない", src["light_dust"] == -1)
+	var st: Dictionary = SD.sanitize({"settings": {"bgm_volume": 5, "se_volume": -1, "stick_sensitivity": 99, "vibration": "yes", "screen_shake": false}})["settings"]
+	_check("音量は0〜1に収める", st["bgm_volume"] == 1.0 and st["se_volume"] == 0.0)
+	_check("感度は0.5〜2.0", st["stick_sensitivity"] == 2.0)
+	_check("型違いの設定は既定値", st["vibration"] == true)
+	_check("正しい設定は保持", st["screen_shake"] == false)
+	_check("設定が欠けても既定値", SD.sanitize({"settings": 5})["settings"] == SD.default_settings())
+
+
+func test_save_sanitize_limits() -> void:
+	print("[セーブ修復：エコー・図鑑]")
+	var e1: Dictionary = _echo(10, 1.0)
+	var e2: Dictionary = _echo(10, 2.0)
+	var e3: Dictionary = _echo(10, 3.0)
+	var e4: Dictionary = _echo(10, 4.0)
+	var out: Array = SD.sanitize({"echoes": [e1, e2, e3, e4]})["echoes"]
+	_check("エコーは最新3体まで", out.size() == 3)
+	_check("古いものから捨てる（e1が消えe4が残る）", out[0]["samples"][0]["x"] == 2.0 and out[2]["samples"][0]["x"] == 4.0)
+	_check("保存枠を増やせば残る（4体）", SD.sanitize({"echoes": [e1, e2, e3, e4]}, 4)["echoes"].size() == 4)
+	_check("保存枠0なら空", SD.sanitize({"echoes": [e1]}, 0)["echoes"].is_empty())
+	var mixed: Array = SD.sanitize({"echoes": [e1, {"version": 1}, "x", null, e2]})["echoes"]
+	_check("壊れたエコーだけ除去", mixed.size() == 2)
+	var huge: Dictionary = _echo(10)
+	for i in 500:
+		huge["samples"].append({"t": 99.0, "x": 0.0, "y": 0.0, "attack": false})
+	_check("巨大なエコーは拒否", SD.sanitize({"echoes": [huge]})["echoes"].is_empty())
+	var g: Array = []
+	for i in 250:
+		g.append({"room": i % 5, "floor": 0, "cause": "c%d" % i})
+	var gl: Array = SD.sanitize({"gallery": g})["gallery"]
+	_check("図鑑は200件まで・新しいものを残す", gl.size() == 200 and gl[199]["cause"] == "c249" and gl[0]["cause"] == "c50")
+	var gbad: Array = SD.sanitize({"gallery": [{"room": "x", "cause": 5}, "bad", {"room": 3, "cause": "ok"}]})["gallery"]
+	_check("図鑑：文字列でない原因は空、型違いのroomは0、辞書以外は除去", gbad.size() == 2 and gbad[0]["cause"] == "" and gbad[0]["room"] == 0 and gbad[1]["room"] == 3)
+	var longc: String = "あ".repeat(500)
+	_check("長すぎる文字列は切り詰める", SD.sanitize({"gallery": [{"cause": longc}]})["gallery"][0]["cause"].length() == SD.MAX_STRING_LEN)
+
+
+func test_save_roundtrip() -> void:
+	print("[セーブ保存→読込]")
+	_fresh_dir()
+	var r: Dictionary = SM.load_game(SAVE_PATH)
+	_check("ファイルが無ければ new・初期データ", r["status"] == "new" and r["data"] == SD.default_data())
+	var d: Dictionary = _sample_save()
+	_check("保存成功", SM.save_game(SAVE_PATH, d))
+	_check("一時ファイルが残らない", not FileAccess.file_exists(SAVE_PATH + SM.TMP_SUFFIX))
+	var l: Dictionary = SM.load_game(SAVE_PATH)
+	_check("読込 status=ok", l["status"] == "ok")
+	_check("光塵・強化・欠片が一致", l["data"]["light_dust"] == 250 and l["data"]["upgrades"] == {"hp": 3, "attack": 2} and l["data"]["unlocked_fragments"] == ["sharp", "guard"])
+	_check("設定・図鑑が一致", l["data"]["settings"]["bgm_volume"] == 0.5 and l["data"]["gallery"][0]["cause"] == "lost_guard")
+	_check("エコーが再生できる形で復元", l["data"]["echoes"].size() == 1 and Player.new().load_data(l["data"]["echoes"][0]))
+	_check("保存→読込→保存→読込で不変", SM.save_game(SAVE_PATH, l["data"]) and SM.load_game(SAVE_PATH)["data"] == l["data"])
+	_check("2回保存するとバックアップが作られる", FileAccess.file_exists(SAVE_PATH + SM.BAK_SUFFIX))
+	var dirty: Dictionary = _sample_save()
+	dirty["light_dust"] = -999
+	SM.save_game(SAVE_PATH, dirty)
+	_check("不正な値は保存前に修復される", SM.load_game(SAVE_PATH)["data"]["light_dust"] == 0)
+	SM.delete_all(SAVE_PATH)
+
+
+func test_save_recovery() -> void:
+	print("[セーブ破損からの復旧]")
+	_fresh_dir()
+	var a: Dictionary = _sample_save()
+	a["light_dust"] = 100
+	var b: Dictionary = _sample_save()
+	b["light_dust"] = 200
+	SM.save_game(SAVE_PATH, a)
+	SM.save_game(SAVE_PATH, b)
+	_check("最新は200", SM.load_game(SAVE_PATH)["data"]["light_dust"] == 200)
+	_write_text(SAVE_PATH, "{\"version\": 1, \"light_dust\": 9")  # 途中で切れたJSON
+	var r: Dictionary = SM.load_game(SAVE_PATH)
+	_check("途中で切れた本番→バックアップ(100)から復元", r["status"] == "backup" and r["data"]["light_dust"] == 100)
+	_write_text(SAVE_PATH, "")
+	_check("空ファイル→バックアップから復元", SM.load_game(SAVE_PATH)["status"] == "backup")
+	_write_text(SAVE_PATH, "これはJSONではない")
+	_check("文字化け→バックアップから復元", SM.load_game(SAVE_PATH)["status"] == "backup")
+	_write_text(SAVE_PATH, "[1,2,3]")
+	_check("配列JSON→バックアップから復元", SM.load_game(SAVE_PATH)["status"] == "backup")
+	_write_text(SAVE_PATH, "{\"light_dust\": 5}")
+	_check("バージョン無し→不正扱いでバックアップ", SM.load_game(SAVE_PATH)["status"] == "backup")
+	# 壊れた本番でバックアップを潰さない
+	SM.save_game(SAVE_PATH, b)
+	_write_text(SAVE_PATH, "壊れた")
+	SM.save_game(SAVE_PATH, b)
+	var after: Dictionary = SM.load_game(SAVE_PATH)
+	_check("壊れた本番の上に保存しても復旧できる", after["status"] == "ok" and after["data"]["light_dust"] == 200)
+	_check("バックアップは正常なまま", SM._read_valid(SAVE_PATH + SM.BAK_SUFFIX).ok)
+	# 両方壊れた
+	_write_text(SAVE_PATH, "x")
+	_write_text(SAVE_PATH + SM.BAK_SUFFIX, "y")
+	var both: Dictionary = SM.load_game(SAVE_PATH)
+	_check("両方壊れたら reset・初期データ（クラッシュしない）", both["status"] == "reset" and both["data"] == SD.default_data())
+	# 本番だけ消えた
+	SM.delete_all(SAVE_PATH)
+	SM.save_game(SAVE_PATH, a)
+	SM.save_game(SAVE_PATH, b)
+	DirAccess.remove_absolute(SAVE_PATH)
+	_check("本番だけ消えてもバックアップから復元", SM.load_game(SAVE_PATH)["status"] == "backup")
+	# 新しいバージョン
+	SM.delete_all(SAVE_PATH)
+	_write_text(SAVE_PATH, JSON.stringify({"version": 99, "light_dust": 5}))
+	var newer: Dictionary = SM.load_game(SAVE_PATH)
+	_check("新しい版のデータは too_new（上書き注意）", newer["status"] == "too_new" and newer["data"] == SD.default_data())
+	_check("読み込みだけでは元ファイルを変更しない", JSON.parse_string(FileAccess.get_file_as_string(SAVE_PATH))["version"] == 99)
+	SM.delete_all(SAVE_PATH)
+
+
+func test_save_failures() -> void:
+	print("[セーブ失敗時の安全性]")
+	_check("書き込めない場所でも false を返し落ちない", not SM.save_game("user://no_such_dir_xyz/save.json", SD.default_data()))
+	_check("失敗しても一時ファイルを残さない", not FileAccess.file_exists("user://no_such_dir_xyz/save.json.tmp"))
+	_fresh_dir()
+	var d: Dictionary = _sample_save()
+	for i in 20:
+		d["light_dust"] = i * 10
+		SM.save_game(SAVE_PATH, d)
+	_check("連続20回保存しても最新が読める", SM.load_game(SAVE_PATH)["data"]["light_dust"] == 190)
+	_check("連続保存後もバックアップは正常", SM._read_valid(SAVE_PATH + SM.BAK_SUFFIX).ok)
+	SM.delete_all(SAVE_PATH)
+	DirAccess.remove_absolute(SAVE_DIR)
+	_check("後片付け完了", not DirAccess.dir_exists_absolute(SAVE_DIR))
